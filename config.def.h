@@ -39,15 +39,14 @@ static const Colour colours[] = {
 
 const Block blocks[] = {
 	/*Command             Update Interval   Update Signal   Icons   Persist */
-	{ BLOCK("volume"),    0,                10,             1,      1 },
-	{ BLOCK("memory"),    6,                12,             1,      0 },
+	{ BLOCK("volume"),    0,                1,              1,      1 },
+	{ BLOCK("memory"),    6,                2,              1,      0 },
 	{ BLOCK("keyboard"),  0,                3,              1,      1 },
 	{ BLOCK("updates"),   0,                4,              1,      1 },
-	{ BLOCK("kernel"),    0,                7,              1,      0 },
-	{ BLOCK("date"),      0,                6,              1,      1 },
-	{ BLOCK("time"),      0,                5,              1,      1 },
-	{ BLOCK("internet"),  0,                1,              1,      1 },
-	{ BLOCK("battery"),   0,                2,              1,      1 },
-	{ BLOCK("bluetooth"), 0,                15,             1,      1 },
-	{ BLOCK("power"),     0,                14,             1,      0 },
+	{ BLOCK("kernel"),    0,                5,              1,      0 },
+	{ BLOCK("clock"),     0,                6,              1,      1 },
+	{ BLOCK("internet"),  0,                7,              1,      1 },
+	{ BLOCK("battery"),   0,                8,              1,      1 },
+	{ BLOCK("bluetooth"), 0,                9,              1,      1 },
+	{ BLOCK("power"),     0,                10,             1,      0 },
 };
