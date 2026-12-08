@@ -87,24 +87,26 @@ left out.
 
 ### Block output
 
-A block prints one line of JSON, in the format of Waybar's custom modules,
-so the same block works in both bars:
+A block prints one line of JSON: a Waybar custom module, plus two keys
+Waybar ignores, so the same block works in both bars:
 ```json
-{"text":"<glyph>","alt":"B:87%","class":"bat_nrm","tooltip":"...","percentage":87}
+{"text":"87%","alt":"discharging","class":"bat_nrm","tooltip":"...","percentage":87,"rich":"<glyph>","plain":"B:87%"}
 ```
 - `class` names an entry in `colours`; unknown or missing classes are
   uncoloured. As in Waybar it may also be an array of names, and the first
   one picks the colour.
-- `text` is shown when the block's icon mode is on, `alt` when it is off.
-  If one is missing the other is used; if it is present but empty, nothing
-  is shown.
-- Every other key, such as `tooltip` and `percentage`, is ignored.
+- `rich` is shown when the block's icon mode is on, `plain` when it is off.
+  A missing `rich` falls back to `text` and a missing `plain` to `rich`, so
+  a script written for Waybar alone shows its `text`. A key that is present
+  but empty shows nothing.
+- Every other key, such as `alt`, `tooltip` and `percentage`, is ignored.
+  In Waybar `alt` is a state key for `format-icons`, not text to show.
 - A line may also be an array of such objects, each a differently coloured
   segment: `[{"text":"A","class":"net_err"},{"text":"B"}]`.
 
 A block whose chosen text is empty (or only spaces) is hidden, along with
-its delimiter, e.g. `{"text":"","alt":""}` for an updates block with nothing
-pending. A line that isn't JSON is shown as is, so plain scripts keep
+its delimiter, e.g. `{"text":"","rich":"","plain":""}` for an updates block
+with nothing pending. A line that isn't JSON is shown as is, so plain scripts keep
 working. Lines up to 8 KiB are read; output is cut to 70 visible characters.
 
 ## Usage

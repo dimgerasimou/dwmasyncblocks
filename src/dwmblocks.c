@@ -8,8 +8,9 @@
  * RESOURCE_MANAGER changes so colours and icon modes follow xrdb live, a
  * restart timer and the stdout of persistent blocks, which run for the
  * daemon's lifetime and print a line whenever their state changes.
- * Blocks print a line of Waybar-style JSON (text, alt, class); the daemon
- * picks the text or alt variant, colours it and builds the status line.
+ * Blocks print a line of Waybar-style JSON (text, class, and the rich and
+ * plain forms); the daemon picks a form, colours it and builds the status
+ * line.
  * Any other invocation (--update, --all, --restart, --list) instead acts
  * as a client: it finds the running daemon's
  * pid through a pidfile, signals or restarts it, and exits. Blocks are
@@ -71,6 +72,7 @@ typedef const struct {
 
 typedef struct {
 	const char* class;
+	const char* text;
 	const char* rich;
 	const char* plain;
 } Segment;
@@ -668,12 +670,15 @@ options_parse(Options* o, const int argc, char* argv[])
 }
 
 /*
- * Block output is one line of JSON, in the format of Waybar's custom
- * modules: {"text": .., "alt": .., "class": ..}. A line may also be an array
- * of such objects, one coloured segment each. The parser works in place on
+ * Block output is one line of JSON, a Waybar custom module with two extra
+ * keys: {"text": .., "class": .., "rich": .., "plain": ..}. "rich" is the
+ * block's icon form and "plain" its ASCII one; a script that prints only
+ * Waybar's keys is shown by its "text". A line may also be an array of
+ * such objects, one coloured segment each. The parser works in place on
  * the line: strings are unescaped where they stand (an escape is never
  * shorter than what it decodes to) and Segment points into the buffer.
- * Every other key ("tooltip", "percentage", ..) is skipped.
+ * Every other key ("alt", "tooltip", "percentage", ..) is skipped: in
+ * Waybar's convention "alt" is a state key, not text to show.
  */
 
 static void
@@ -856,7 +861,7 @@ skipvalue(char** p, int depth)
 static int
 parseobject(char** p, Segment* seg)
 {
-	*seg = (Segment){ NULL, NULL, NULL };
+	*seg = (Segment){ NULL, NULL, NULL, NULL };
 
 	skipspace(p);
 	if (*(*p)++ != '{')
@@ -880,8 +885,10 @@ parseobject(char** p, Segment* seg)
 		skipspace(p);
 
 		if (!strcmp(key, "text"))
+			slot = &seg->text;
+		else if (!strcmp(key, "rich"))
 			slot = &seg->rich;
-		else if (!strcmp(key, "alt"))
+		else if (!strcmp(key, "plain"))
 			slot = &seg->plain;
 		else if (!strcmp(key, "class"))
 			slot = &seg->class;
@@ -1094,10 +1101,10 @@ renderblock(int i)
 	}
 
 	for (int j = 0; j < n; j++) {
-		const char* a = icons[i] ? segs[j].rich : segs[j].plain;
-		const char* b = icons[i] ? segs[j].plain : segs[j].rich;
+		const char* rich = segs[j].rich ? segs[j].rich : segs[j].text;
+		const char* plain = segs[j].plain ? segs[j].plain : rich;
 
-		text[j] = a ? a : b;
+		text[j] = icons[i] ? rich : plain;
 		if (text[j] && *text[j])
 			last = j;
 	}

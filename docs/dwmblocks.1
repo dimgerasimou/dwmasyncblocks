@@ -58,19 +58,29 @@ dwmblocks &
 .EE
 .RE
 .SH BLOCK OUTPUT
-A block prints one line of JSON in the format of Waybar's custom modules:
+A block prints one line of JSON in the format of Waybar's custom modules,
+with two extra keys:
 .RS
 .EX
-{"text":"...","alt":"...","class":"..."}
+{"text":"...","class":"...","rich":"...","plain":"..."}
 .EE
 .RE
-.B text
+.B rich
 is shown in icon mode and
-.B alt
-otherwise;
+.B plain
+otherwise; a missing
+.B rich
+falls back to
+.B text
+and a missing
+.B plain
+to
+.BR rich .
 .B class
 names a colour class, and may be an array whose first entry is used. Other
 keys, such as
+.B alt
+and
 .BR tooltip ,
 are ignored. A line may also be an array of such objects, one segment each.
 A line that isn't JSON is shown unchanged.
