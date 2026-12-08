@@ -13,7 +13,7 @@ async, clickable implementation, with name based control built in.
 - **Persistent blocks**: a block can run for the daemon's whole lifetime and
   print a line whenever its state changes, so it updates instantly without
   polling or signals. It is restarted with backoff if it exits.
-- **Colours and icon style in one place**: blocks print plain fields, the
+- **Colours and icon style in one place**: blocks print a line of JSON, the
   daemon colours them and picks icon or ASCII text, from `config.h` defaults
   overridden by X resources. Changes made with `xrdb` apply instantly.
 - **Built-in CLI client**: update, restart, or list blocks by name, no
@@ -87,22 +87,25 @@ left out.
 
 ### Block output
 
-A block prints one line of tab-separated `key=value` fields:
-```
-class=bat_nrm<TAB>rich=<glyph><TAB>plain=B:87%
+A block prints one line of JSON, in the format of Waybar's custom modules,
+so the same block works in both bars:
+```json
+{"text":"<glyph>","alt":"B:87%","class":"bat_nrm","tooltip":"...","percentage":87}
 ```
 - `class` names an entry in `colours`; unknown or missing classes are
-  uncoloured.
-- `rich` is shown when the block's icon mode is on, `plain` when it is off.
+  uncoloured. As in Waybar it may also be an array of names, and the first
+  one picks the colour.
+- `text` is shown when the block's icon mode is on, `alt` when it is off.
   If one is missing the other is used; if it is present but empty, nothing
   is shown.
-- A new segment starts at each `class=` or repeated key, so one line can hold
-  several differently coloured runs.
+- Every other key, such as `tooltip` and `percentage`, is ignored.
+- A line may also be an array of such objects, each a differently coloured
+  segment: `[{"text":"A","class":"net_err"},{"text":"B"}]`.
 
 A block whose chosen text is empty (or only spaces) is hidden, along with
-its delimiter, e.g. `rich=<TAB>plain=` for an updates block with nothing
-pending. A line that doesn't start with one of these keys is shown as is, so plain
-scripts keep working. Output is cut to 70 visible characters.
+its delimiter, e.g. `{"text":"","alt":""}` for an updates block with nothing
+pending. A line that isn't JSON is shown as is, so plain scripts keep
+working. Lines up to 8 KiB are read; output is cut to 70 visible characters.
 
 ## Usage
 

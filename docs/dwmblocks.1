@@ -58,18 +58,22 @@ dwmblocks &
 .EE
 .RE
 .SH BLOCK OUTPUT
-A block prints one line of tab-separated
-.IB key = value
-fields.
+A block prints one line of JSON in the format of Waybar's custom modules:
+.RS
+.EX
+{"text":"...","alt":"...","class":"..."}
+.EE
+.RE
+.B text
+is shown in icon mode and
+.B alt
+otherwise;
 .B class
-names a colour class,
-.B rich
-is the text shown in icon mode and
-.B plain
-the text shown otherwise. Each
-.B class=
-or repeated key starts a new segment. A line that doesn't start with one of
-these keys is shown unchanged.
+names a colour class, and may be an array whose first entry is used. Other
+keys, such as
+.BR tooltip ,
+are ignored. A line may also be an array of such objects, one segment each.
+A line that isn't JSON is shown unchanged.
 .SH ENVIRONMENT
 .TP
 .B BLOCK_BUTTON

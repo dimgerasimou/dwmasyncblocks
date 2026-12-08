@@ -8,9 +8,10 @@
  * RESOURCE_MANAGER changes so colours and icon modes follow xrdb live, a
  * restart timer and the stdout of persistent blocks, which run for the
  * daemon's lifetime and print a line whenever their state changes.
- * Blocks print tab-separated class=/rich=/plain= fields; the daemon picks the
- * variant, colours it and builds the status line. Any other invocation (--update, --all,
- * --restart, --list) instead acts as a client: it finds the running daemon's
+ * Blocks print a line of Waybar-style JSON (text, alt, class); the daemon
+ * picks the text or alt variant, colours it and builds the status line.
+ * Any other invocation (--update, --all, --restart, --list) instead acts
+ * as a client: it finds the running daemon's
  * pid through a pidfile, signals or restarts it, and exits. Blocks are
  * declared in config.h, read by both modes.
  *
@@ -46,7 +47,7 @@
 #endif
 
 #define CMDLENGTH    70
-#define RAWLENGTH    1024
+#define RAWLENGTH    8192
 #define HEXLENGTH    8
 #define ESCLENGTH    64
 #define MAXSEGMENTS  8
@@ -666,55 +667,302 @@ options_parse(Options* o, const int argc, char* argv[])
 	return 0;
 }
 
-/* Splits "key=value" fields separated by tabs into segments. A segment
- * starts at each class= and whenever a key repeats. Returns -1 for a line
- * that isn't in field format at all, so it is shown as plain text. */
+/*
+ * Block output is one line of JSON, in the format of Waybar's custom
+ * modules: {"text": .., "alt": .., "class": ..}. A line may also be an array
+ * of such objects, one coloured segment each. The parser works in place on
+ * the line: strings are unescaped where they stand (an escape is never
+ * shorter than what it decodes to) and Segment points into the buffer.
+ * Every other key ("tooltip", "percentage", ..) is skipped.
+ */
+
+static void
+skipspace(char** p)
+{
+	while (**p == ' ' || **p == '\t' || **p == '\n' || **p == '\r')
+		(*p)++;
+}
+
+static int
+hexval(char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	return -1;
+}
+
+/* Reads four hex digits at 'p'. Returns -1 if they aren't. */
+static long
+hex4(const char* p)
+{
+	long v = 0;
+
+	for (int i = 0; i < 4; i++) {
+		int h = hexval(p[i]);
+		if (h < 0)
+			return -1;
+		v = v * 16 + h;
+	}
+	return v;
+}
+
+/* Writes code point 'cp' as UTF-8 at 'out'. Returns the bytes written. */
+static int
+utf8put(char* out, long cp)
+{
+	if (cp < 0x80) {
+		out[0] = (char)cp;
+		return 1;
+	}
+	if (cp < 0x800) {
+		out[0] = (char)(0xC0 | (cp >> 6));
+		out[1] = (char)(0x80 | (cp & 0x3F));
+		return 2;
+	}
+	if (cp < 0x10000) {
+		out[0] = (char)(0xE0 | (cp >> 12));
+		out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+		out[2] = (char)(0x80 | (cp & 0x3F));
+		return 3;
+	}
+	out[0] = (char)(0xF0 | (cp >> 18));
+	out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+	out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+	out[3] = (char)(0x80 | (cp & 0x3F));
+	return 4;
+}
+
+/*
+ * Decodes the string starting at the opening quote '*p' in place and
+ * returns it; *p is left past the closing quote. NULL on malformed input.
+ */
+static char*
+jsonstring(char** p)
+{
+	char* in = *p + 1;
+	char* out = in;
+	char* start = in;
+
+	for (;;) {
+		char c = *in++;
+
+		if (c == '\0')
+			return NULL;
+		if (c == '"')
+			break;
+		if (c != '\\') {
+			/* Control characters would break the status line. */
+			*out++ = (unsigned char)c < 0x20 ? ' ' : c;
+			continue;
+		}
+
+		switch ((c = *in++)) {
+		case '"': case '\\': case '/':
+			*out++ = c;
+			break;
+		case 'b': case 'f': case 'n': case 'r': case 't':
+			*out++ = ' ';
+			break;
+		case 'u': {
+			long cp = hex4(in);
+
+			if (cp < 0)
+				return NULL;
+			in += 4;
+			/* A surrogate pair encodes one code point above U+FFFF. */
+			if (cp >= 0xD800 && cp <= 0xDBFF && in[0] == '\\' && in[1] == 'u') {
+				long lo = hex4(in + 2);
+
+				if (lo >= 0xDC00 && lo <= 0xDFFF) {
+					cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+					in += 6;
+				}
+			}
+			if (cp < 0x20 || (cp >= 0xD800 && cp <= 0xDFFF))
+				cp = ' ';
+			out += utf8put(out, cp);
+			break;
+		}
+		default:
+			return NULL;
+		}
+	}
+
+	*out = '\0';
+	*p = in;
+	return start;
+}
+
+/* Skips any JSON value. Returns -1 on malformed input. */
+static int
+skipvalue(char** p, int depth)
+{
+	char close;
+
+	skipspace(p);
+
+	if (**p == '"')
+		return jsonstring(p) ? 0 : -1;
+
+	if (**p != '{' && **p != '[') {
+		/* Number, true, false or null. */
+		char* start = *p;
+
+		while (**p && !strchr(",}] \t\r\n", **p))
+			(*p)++;
+		return *p > start ? 0 : -1;
+	}
+
+	if (depth > 8)
+		return -1;
+
+	close = **p == '{' ? '}' : ']';
+	(*p)++;
+	skipspace(p);
+	if (**p == close) {
+		(*p)++;
+		return 0;
+	}
+
+	for (;;) {
+		if (close == '}') {
+			skipspace(p);
+			if (**p != '"' || !jsonstring(p))
+				return -1;
+			skipspace(p);
+			if (*(*p)++ != ':')
+				return -1;
+		}
+		if (skipvalue(p, depth + 1) < 0)
+			return -1;
+		skipspace(p);
+		if (**p == close) {
+			(*p)++;
+			return 0;
+		}
+		if (*(*p)++ != ',')
+			return -1;
+	}
+}
+
+/*
+ * Parses one object into 'seg'. "class" may be a string or, as Waybar
+ * allows, an array of strings; the first one names the colour.
+ */
+static int
+parseobject(char** p, Segment* seg)
+{
+	*seg = (Segment){ NULL, NULL, NULL };
+
+	skipspace(p);
+	if (*(*p)++ != '{')
+		return -1;
+	skipspace(p);
+	if (**p == '}') {
+		(*p)++;
+		return 0;
+	}
+
+	for (;;) {
+		const char** slot = NULL;
+		char* key;
+
+		skipspace(p);
+		if (**p != '"' || !(key = jsonstring(p)))
+			return -1;
+		skipspace(p);
+		if (*(*p)++ != ':')
+			return -1;
+		skipspace(p);
+
+		if (!strcmp(key, "text"))
+			slot = &seg->rich;
+		else if (!strcmp(key, "alt"))
+			slot = &seg->plain;
+		else if (!strcmp(key, "class"))
+			slot = &seg->class;
+
+		if (slot && **p == '"') {
+			if (!(*slot = jsonstring(p)))
+				return -1;
+		} else if (slot == &seg->class && **p == '[') {
+			/* Decoding writes into the buffer, so walk the array once. */
+			(*p)++;
+			skipspace(p);
+			while (**p != ']') {
+				if (**p == '"') {
+					char* cls = jsonstring(p);
+
+					if (!cls)
+						return -1;
+					if (!seg->class)
+						seg->class = cls;
+				} else if (skipvalue(p, 1) < 0) {
+					return -1;
+				}
+				skipspace(p);
+				if (**p == ',') {
+					(*p)++;
+					skipspace(p);
+				} else if (**p != ']') {
+					return -1;
+				}
+			}
+			(*p)++;
+		} else if (skipvalue(p, 0) < 0) {
+			return -1;
+		}
+
+		skipspace(p);
+		if (**p == '}') {
+			(*p)++;
+			return 0;
+		}
+		if (*(*p)++ != ',')
+			return -1;
+	}
+}
+
+/*
+ * Splits a block's line into segments. Returns their number, or -1 for a
+ * line that isn't JSON at all, so it is shown as plain text.
+ */
 static int
 parsesegments(char* line, Segment* segs)
 {
-	static const char* const keys[] = { "class", "rich", "plain" };
-	char* field = line;
+	char* p = line;
 	int n = 0;
 
-	if (strncmp(line, "class=", 6) && strncmp(line, "rich=", 5) && strncmp(line, "plain=", 6))
+	skipspace(&p);
+
+	if (*p == '{')
+		return parseobject(&p, &segs[0]) < 0 ? -1 : 1;
+
+	if (*p != '[')
 		return -1;
 
-	while (field) {
-		char* next = strchr(field, '\t');
-		char* val = strchr(field, '=');
-		const char** slot = NULL;
-		int k;
+	p++;
+	skipspace(&p);
+	if (*p == ']')
+		return 0;
 
-		if (next)
-			*next++ = '\0';
-		if (!val) {
-			field = next;
-			continue;
-		}
-		*val++ = '\0';
+	for (;;) {
+		Segment s;
 
-		for (k = 0; k < LENGTH(keys) && strcmp(field, keys[k]); k++)
-			;
-		if (k == LENGTH(keys)) {
-			field = next;
-			continue;
-		}
-
-		if (n > 0) {
-			Segment* s = &segs[n - 1];
-			slot = k == 0 ? &s->class : k == 1 ? &s->rich : &s->plain;
-		}
-		if (n == 0 || k == 0 || *slot) {
-			if (n == MAXSEGMENTS)
-				break;
-			segs[n] = (Segment){ NULL, NULL, NULL };
-			slot = k == 0 ? &segs[n].class : k == 1 ? &segs[n].rich : &segs[n].plain;
-			n++;
-		}
-		*slot = val;
-		field = next;
+		if (parseobject(&p, &s) < 0)
+			return -1;
+		if (n < MAXSEGMENTS)
+			segs[n++] = s;
+		skipspace(&p);
+		if (*p == ']')
+			return n;
+		if (*p++ != ',')
+			return -1;
 	}
-	return n;
 }
 
 /* Monotonic milliseconds. */
@@ -833,7 +1081,11 @@ renderblock(int i)
 	n = parsesegments(line, segs);
 
 	if (n < 0) {
-		size_t len = strlen(line);
+		size_t len;
+
+		/* The parser may have written into 'line' before giving up. */
+		memcpy(line, raws[i], sizeof(line));
+		len = strlen(line);
 		if (TRIM_TRAILING_SPACES)
 			while (len && line[len - 1] == ' ')
 				len--;
